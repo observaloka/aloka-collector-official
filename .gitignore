@@ -1,0 +1,5 @@
+# Local-only files: macOS Finder files and environment files are never committed (ADR-059)
+.DS_Store
+.env
+.env.*
+!.env.example
