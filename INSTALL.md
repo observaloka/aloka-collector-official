@@ -1,16 +1,16 @@
-# Install aloka-collector 0.4.0
+# Install aloka-collector 0.4.1
 
-Download the release assets from [observaloka/aloka-collector-official](https://github.com/observaloka/aloka-collector-official/releases/tag/v0.4.0). The package installs a Java 17 collector, an unprivileged `aloka-collector` account and the `aloka-collector` systemd service. Java is managed by the operating system package manager; no JDK is bundled. Ubuntu 24.04 and Amazon Linux 2023 are the release smoke-test targets.
+Download the release assets from [observaloka/aloka-collector-official](https://github.com/observaloka/aloka-collector-official/releases/tag/v0.4.1). The package installs a Java 17 collector, an unprivileged `aloka-collector` account and the `aloka-collector` systemd service. Java is managed by the operating system package manager; no JDK is bundled. Ubuntu 24.04 and Amazon Linux 2023 are the release smoke-test targets.
 
 Before 0.4.0 the package was named `aloka-client`. Installing `aloka-collector` over it upgrades in place; see [Upgrade from aloka-client](#upgrade-from-aloka-client).
 
 | Asset | Download |
 | --- | --- |
-| Debian package | [aloka-collector_0.4.0_all.deb](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.0/aloka-collector_0.4.0_all.deb) |
-| RPM package | [aloka-collector-0.4.0-1.noarch.rpm](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.0/aloka-collector-0.4.0-1.noarch.rpm) |
-| Executable JAR | [aloka-collector-0.4.0.jar](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.0/aloka-collector-0.4.0.jar) |
-| Checksums | [SHA256SUMS](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.0/SHA256SUMS) |
-| Signature bundle | [SHA256SUMS.sigstore.json](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.0/SHA256SUMS.sigstore.json) |
+| Debian package | [aloka-collector_0.4.1_all.deb](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/aloka-collector_0.4.1_all.deb) |
+| RPM package | [aloka-collector-0.4.1-1.noarch.rpm](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/aloka-collector-0.4.1-1.noarch.rpm) |
+| Executable JAR | [aloka-collector-0.4.1.jar](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/aloka-collector-0.4.1.jar) |
+| Checksums | [SHA256SUMS](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/SHA256SUMS) |
+| Signature bundle | [SHA256SUMS.sigstore.json](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/SHA256SUMS.sigstore.json) |
 
 ## Verify the download
 
@@ -32,14 +32,14 @@ Releases up to 0.3.0 were signed by the workflow identity `https://github.com/ob
 Amazon Linux 2023 / compatible RPM hosts:
 
 ```sh
-sudo yum install ./aloka-collector-0.4.0-1.noarch.rpm
+sudo yum install ./aloka-collector-0.4.1-1.noarch.rpm
 ```
 
 Ubuntu 24.04 / Debian-family hosts:
 
 ```sh
 sudo apt-get update
-sudo apt-get install ./aloka-collector_0.4.0_all.deb
+sudo apt-get install ./aloka-collector_0.4.1_all.deb
 ```
 
 Use the native package for the host OS. Testing the RPM inside an Amazon Linux container on Ubuntu does not install the collector on the Ubuntu host.
@@ -64,6 +64,10 @@ sudo -u aloka-collector /usr/bin/aloka-collector status
 
 The package does not enroll or start automatically. Enrollment credentials are stored in `/var/lib/aloka-collector/collector.properties` as mode 0600, inside an account-owned mode-0700 directory. The API origin is recorded with the credential; changing it requires re-enrollment. Never put tokens in `collector.env`, command-line arguments, logs or tickets. Configure any private CA using a Java truststore; TLS verification must remain enabled.
 
+To re-enroll (for example after the host was revoked in Observaloka), prepare a new token and repeat the `enroll` command above, then run `sudo systemctl restart aloka-collector`. Enrollment atomically replaces the existing `/var/lib/aloka-collector/collector.properties`; do not delete it by hand first.
+
+When Observaloka refuses a heartbeat with HTTP 401 (the host was revoked, or its credential is no longer accepted), the collector logs "This host's enrollment was revoked in Observaloka. Uninstall, or re-enroll with a new token." and exits with status 78. The systemd unit does not restart it after that exit, so `systemctl is-active aloka-collector` reports `inactive` until you re-enroll and restart it. Other failures still restart after 30 seconds.
+
 `ALOKA_COLLECTOR_STATE_PATH` overrides the credential state path. The pre-0.4.0 name `ALOKA_CLIENT_STATE_PATH` is still accepted when the new variable is unset.
 
 Verify the Client Hosts page shows the expected host, version, current heartbeat and typed inventory. The default heartbeat interval is 30 seconds. The service limits memory to 256 MiB and the Java heap to 96 MiB. Transient failures cause systemd to restart the collector after 30 seconds. For diagnostics:
@@ -77,7 +81,7 @@ sudo journalctl -u aloka-collector --since '-10 minutes' --no-pager
 
 ## Upgrade from aloka-client
 
-Install the verified 0.4.0 package with the same native command shown above. The package declares that it replaces `aloka-client`, so apt and yum remove `aloka-client` in the same step (apt lists it under packages to be removed). During the upgrade the package:
+Install the verified 0.4.1 package with the same native command shown above. The package declares that it replaces `aloka-client`, so apt and yum remove `aloka-client` in the same step (apt lists it under packages to be removed). During the upgrade the package:
 
 - stops and disables `aloka-client.service`;
 - creates the `aloka-collector` system account;
