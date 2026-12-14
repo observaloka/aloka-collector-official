@@ -1,10 +1,13 @@
-# aloka-collector 0.4.1
+# aloka-collector 0.5.0
 
-A fix release of 0.4.0.
+Adds the collector key and the offline report (aloka-blueprint ADR-077, FR-110).
 
-- When Observaloka refuses a heartbeat with HTTP 401 (the host was revoked in Observaloka, or its credential is otherwise no longer accepted), the collector logs "This host's enrollment was revoked in Observaloka. Uninstall, or re-enroll with a new token." and exits with status 78. The packaged systemd unit sets `RestartPreventExitStatus=78` and `SuccessExitStatus=78`, so the service stops instead of retrying every 30 seconds (aloka-collector#3, CLIENT-1). 0.4.0 exited with status 2 and kept restarting.
-- The `User-Agent` is `aloka-collector/0.4.1`. The API protocol, paths, state files and signer identity are unchanged from 0.4.0.
+- **Collector key.** Create a collector key in the Observaloka workspace (it is shown once) and save it as `api_key` in `/etc/observaloka/collector.yaml`, the way `datadog.yaml` holds a Datadog API key. The file must be a regular file owned by the collector's user (`aloka-collector`) with mode 0600 (or 0400); the collector refuses a looser file, a symbolic link or another owner, and never prints or logs the key.
+- **Authenticated snapshots.** `aloka-collector send` sends one SetupSnapshot (`aloka.setup-snapshot.v1`, source `online`) to `POST /v1/collector/snapshots` with `Authorization: Bearer <key>`. `aloka-collector run` sends one at start and then every `snapshot_interval_seconds` (default 3600, 300 to 86400) when collector.yaml has a key; on a host that holds only a key (no enrollment) it sends snapshots without heartbeats. When Observaloka refuses the key (HTTP 401: revoked, replaced or unknown) the collector logs "The collector key was refused by Observaloka. Create a new key in the workspace and save it in /etc/observaloka/collector.yaml." and exits with status 78, which the unit does not restart. Other snapshot failures are logged and retried at the next interval.
+- **Offline report.** `aloka-collector report [--output FILE]` writes the same SetupSnapshot with source `offline` to a new mode-0600 file (default `observaloka-report-<host>-<UTC time>.json` in the current directory). It never contacts Observaloka and needs no key. Upload the file in the workspace while signed in.
+- The package creates `/etc/observaloka` (root:aloka-collector, 0750). The systemd unit starts when the host is enrolled or `/etc/observaloka/collector.yaml` exists.
+- Enrollment, heartbeats, state files and the signer identity are unchanged from 0.4.1. The `User-Agent` is `aloka-collector/0.5.0`.
 
-Installing 0.4.1 over 0.4.0 keeps the enrollment; installing it over `aloka-client` 0.3.0 upgrades in place as described for 0.4.0.
+The snapshot carries the host (with its typed inventory), the known collectors seen in `/proc/*/comm` and the fixed configuration paths that exist, never configuration contents, process arguments or environment values. Its `visible` marks name exactly the kinds the collector reads (`host`, `host_agent`, `config_file`), so analysis never reads the absence of other kinds (monitors, dashboards) as an observability gap.
 
-Public release assets are the executable JAR, `.deb`, `.rpm`, `sbom.cdx.json`, `release.json`, `SHA256SUMS`, and `SHA256SUMS.sigstore.json`. See [INSTALL.md](INSTALL.md) for verification, installation, enrollment, diagnostics and removal.
+Public release assets are the executable JAR, `.deb`, `.rpm`, `sbom.cdx.json`, `release.json`, `SHA256SUMS`, and `SHA256SUMS.sigstore.json`. See [INSTALL.md](INSTALL.md) for verification, installation, the collector key, the offline report, diagnostics and removal.

@@ -1,16 +1,16 @@
-# Install aloka-collector 0.4.1
+# Install aloka-collector 0.5.0
 
-Download the release assets from [observaloka/aloka-collector-official](https://github.com/observaloka/aloka-collector-official/releases/tag/v0.4.1). The package installs a Java 17 collector, an unprivileged `aloka-collector` account and the `aloka-collector` systemd service. Java is managed by the operating system package manager; no JDK is bundled. Ubuntu 24.04 and Amazon Linux 2023 are the release smoke-test targets.
+Download the release assets from [observaloka/aloka-collector-official](https://github.com/observaloka/aloka-collector-official/releases/tag/v0.5.0). The package installs a Java 17 collector, an unprivileged `aloka-collector` account and the `aloka-collector` systemd service. Java is managed by the operating system package manager; no JDK is bundled. Ubuntu 24.04 and Amazon Linux 2023 are the release smoke-test targets.
 
 Before 0.4.0 the package was named `aloka-client`. Installing `aloka-collector` over it upgrades in place; see [Upgrade from aloka-client](#upgrade-from-aloka-client).
 
 | Asset | Download |
 | --- | --- |
-| Debian package | [aloka-collector_0.4.1_all.deb](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/aloka-collector_0.4.1_all.deb) |
-| RPM package | [aloka-collector-0.4.1-1.noarch.rpm](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/aloka-collector-0.4.1-1.noarch.rpm) |
-| Executable JAR | [aloka-collector-0.4.1.jar](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/aloka-collector-0.4.1.jar) |
-| Checksums | [SHA256SUMS](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/SHA256SUMS) |
-| Signature bundle | [SHA256SUMS.sigstore.json](https://github.com/observaloka/aloka-collector-official/releases/download/v0.4.1/SHA256SUMS.sigstore.json) |
+| Debian package | [aloka-collector_0.5.0_all.deb](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/aloka-collector_0.5.0_all.deb) |
+| RPM package | [aloka-collector-0.5.0-1.noarch.rpm](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/aloka-collector-0.5.0-1.noarch.rpm) |
+| Executable JAR | [aloka-collector-0.5.0.jar](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/aloka-collector-0.5.0.jar) |
+| Checksums | [SHA256SUMS](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/SHA256SUMS) |
+| Signature bundle | [SHA256SUMS.sigstore.json](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/SHA256SUMS.sigstore.json) |
 
 ## Verify the download
 
@@ -32,14 +32,14 @@ Releases up to 0.3.0 were signed by the workflow identity `https://github.com/ob
 Amazon Linux 2023 / compatible RPM hosts:
 
 ```sh
-sudo yum install ./aloka-collector-0.4.1-1.noarch.rpm
+sudo yum install ./aloka-collector-0.5.0-1.noarch.rpm
 ```
 
 Ubuntu 24.04 / Debian-family hosts:
 
 ```sh
 sudo apt-get update
-sudo apt-get install ./aloka-collector_0.4.1_all.deb
+sudo apt-get install ./aloka-collector_0.5.0_all.deb
 ```
 
 Use the native package for the host OS. Testing the RPM inside an Amazon Linux container on Ubuntu does not install the collector on the Ubuntu host.
@@ -79,9 +79,44 @@ sudo journalctl -u aloka-collector --since '-10 minutes' --no-pager
 
 `inspect` prints credential-free observations and performs no API calls. The collector reads `/proc/*/comm`, `/proc/uptime`, `/proc/loadavg`, `/etc/os-release`, network-interface counts and metadata at a fixed list of configuration paths. It never reads process arguments, environment variables, telemetry payloads or configuration contents. Collection can be partial because a process exited or access was denied. A missing known path or an unobserved collector is an observability gap to investigate, not proof that telemetry is absent. Containers and custom configuration paths can hide host details. The collector does not infer hygiene scores from mere installation.
 
+## Connect with a collector key
+
+A collector key is the alternative to enrollment tokens (ADR-077). In the Observaloka workspace, create a collector key; it is shown **once**. Save it as `api_key` in `/etc/observaloka/collector.yaml`, owned by `aloka-collector` and readable only by it. Use Bash to read the key without echo or shell history:
+
+```bash
+sudo -v
+read -r -s -p 'Collector key: ' ALOKA_COLLECTOR_KEY
+printf '\n'
+sudo install -o aloka-collector -g aloka-collector -m 0600 /dev/null /etc/observaloka/collector.yaml
+printf 'api_key: %s\n' "$ALOKA_COLLECTOR_KEY" | sudo tee /etc/observaloka/collector.yaml >/dev/null
+unset ALOKA_COLLECTOR_KEY
+sudo -u aloka-collector /usr/bin/aloka-collector send
+sudo systemctl enable --now aloka-collector
+```
+
+`collector.yaml` accepts three settings:
+
+| Setting | Meaning |
+| --- | --- |
+| `api_key` | The collector key from the workspace (required). |
+| `api_origin` | The HTTPS API origin; defaults to `ALOKA_API_BASE_URL` from `/etc/aloka-collector/collector.env`. |
+| `snapshot_interval_seconds` | How often `run` sends a snapshot: 300 to 86400, default 3600. |
+
+The collector refuses the file when it is a symbolic link, owned by another user, or readable by group or others (anything looser than 0600), and refuses unknown settings. It never prints or logs the key. `send` sends one snapshot now; `run` (the service) sends one at start and then every `snapshot_interval_seconds`, alongside heartbeats when the host is also enrolled. When the key is revoked or replaced in the workspace, Observaloka answers 401, the collector logs "The collector key was refused by Observaloka. Create a new key in the workspace and save it in /etc/observaloka/collector.yaml." and exits with status 78; save the new key and run `sudo systemctl restart aloka-collector`.
+
+## Offline report
+
+If the collector must not reach Observaloka, write an offline report instead. It needs no key and never contacts Observaloka:
+
+```sh
+sudo -u aloka-collector /usr/bin/aloka-collector report --output /tmp/observaloka-report.json
+```
+
+The report is a new mode-0600 file (an existing file is never replaced; without `--output` it is `observaloka-report-<host>-<UTC time>.json` in the current directory). Copy it to a workstation and upload it in the Observaloka workspace while signed in; Observaloka analyses it like a connected snapshot, and the upload is recorded in the audit log. It holds the same metadata as `inspect`, never configuration contents, process arguments or environment values.
+
 ## Upgrade from aloka-client
 
-Install the verified 0.4.1 package with the same native command shown above. The package declares that it replaces `aloka-client`, so apt and yum remove `aloka-client` in the same step (apt lists it under packages to be removed). During the upgrade the package:
+Install the verified 0.5.0 package with the same native command shown above. The package declares that it replaces `aloka-client`, so apt and yum remove `aloka-client` in the same step (apt lists it under packages to be removed). During the upgrade the package:
 
 - stops and disables `aloka-client.service`;
 - creates the `aloka-collector` system account;
