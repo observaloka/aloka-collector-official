@@ -1,16 +1,16 @@
-# Install aloka-collector 0.5.0
+# Install aloka-collector 0.6.0
 
-Download the release assets from [observaloka/aloka-collector-official](https://github.com/observaloka/aloka-collector-official/releases/tag/v0.5.0). The package installs a Java 17 collector, an unprivileged `aloka-collector` account and the `aloka-collector` systemd service. Java is managed by the operating system package manager; no JDK is bundled. Ubuntu 24.04 and Amazon Linux 2023 are the release smoke-test targets.
+Download the release assets from [observaloka/aloka-collector-official](https://github.com/observaloka/aloka-collector-official/releases/tag/v0.6.0). The package installs a Java 17 collector, an unprivileged `aloka-collector` account and the `aloka-collector` systemd service. Java is managed by the operating system package manager; no JDK is bundled. Ubuntu 24.04 and Amazon Linux 2023 are the release smoke-test targets.
 
 Before 0.4.0 the package was named `aloka-client`. Installing `aloka-collector` over it upgrades in place; see [Upgrade from aloka-client](#upgrade-from-aloka-client).
 
 | Asset | Download |
 | --- | --- |
-| Debian package | [aloka-collector_0.5.0_all.deb](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/aloka-collector_0.5.0_all.deb) |
-| RPM package | [aloka-collector-0.5.0-1.noarch.rpm](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/aloka-collector-0.5.0-1.noarch.rpm) |
-| Executable JAR | [aloka-collector-0.5.0.jar](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/aloka-collector-0.5.0.jar) |
-| Checksums | [SHA256SUMS](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/SHA256SUMS) |
-| Signature bundle | [SHA256SUMS.sigstore.json](https://github.com/observaloka/aloka-collector-official/releases/download/v0.5.0/SHA256SUMS.sigstore.json) |
+| Debian package | [aloka-collector_0.6.0_all.deb](https://github.com/observaloka/aloka-collector-official/releases/download/v0.6.0/aloka-collector_0.6.0_all.deb) |
+| RPM package | [aloka-collector-0.6.0-1.noarch.rpm](https://github.com/observaloka/aloka-collector-official/releases/download/v0.6.0/aloka-collector-0.6.0-1.noarch.rpm) |
+| Executable JAR | [aloka-collector-0.6.0.jar](https://github.com/observaloka/aloka-collector-official/releases/download/v0.6.0/aloka-collector-0.6.0.jar) |
+| Checksums | [SHA256SUMS](https://github.com/observaloka/aloka-collector-official/releases/download/v0.6.0/SHA256SUMS) |
+| Signature bundle | [SHA256SUMS.sigstore.json](https://github.com/observaloka/aloka-collector-official/releases/download/v0.6.0/SHA256SUMS.sigstore.json) |
 
 ## Verify the download
 
@@ -32,14 +32,14 @@ Releases up to 0.3.0 were signed by the workflow identity `https://github.com/ob
 Amazon Linux 2023 / compatible RPM hosts:
 
 ```sh
-sudo yum install ./aloka-collector-0.5.0-1.noarch.rpm
+sudo yum install ./aloka-collector-0.6.0-1.noarch.rpm
 ```
 
 Ubuntu 24.04 / Debian-family hosts:
 
 ```sh
 sudo apt-get update
-sudo apt-get install ./aloka-collector_0.5.0_all.deb
+sudo apt-get install ./aloka-collector_0.6.0_all.deb
 ```
 
 Use the native package for the host OS. Testing the RPM inside an Amazon Linux container on Ubuntu does not install the collector on the Ubuntu host.
@@ -114,9 +114,41 @@ sudo -u aloka-collector /usr/bin/aloka-collector report --output /tmp/observalok
 
 The report is a new mode-0600 file (an existing file is never replaced; without `--output` it is `observaloka-report-<host>-<UTC time>.json` in the current directory). Copy it to a workstation and upload it in the Observaloka workspace while signed in; Observaloka analyses it like a connected snapshot, and the upload is recorded in the audit log. It holds the same metadata as `inspect`, never configuration contents, process arguments or environment values.
 
+## Disk forecasts and approved disk remediation
+
+From 0.6.0 every heartbeat carries a forecast for each local disk (ext2/3/4, xfs, btrfs, zfs, f2fs, jfs, reiserfs; at most 8): its size, used bytes and percent, and when it will fill at the rate of the last 24 hours (`hours_to_full`, status `fills_within_24h`, `fills_within_7d`, `fills_later`, `not_filling`, `full` or `insufficient_history` for the first hour). The samples stay in `/var/lib/aloka-collector/disk-history.properties` (mode 0600). Nothing else about the disk or its files leaves the host.
+
+The collector never changes the host on its own. It cleans a disk only when all four of these hold:
+
+1. **You enable it on the host.** Create `/etc/observaloka/remediation.conf`, owned by root (or by `aloka-collector`) and not writable by group or others:
+
+   ```sh
+   sudo install -o root -g aloka-collector -m 0640 /dev/stdin /etc/observaloka/remediation.conf <<'CONF'
+   enabled=true
+   # Directories the collector may clean (absolute, at least two levels deep; never /etc, /usr, /var/lib, /home and similar)
+   clean_old_files.paths=/var/log/myapp/archive
+   # Only files older than this many days (1 to 3650, default 30)
+   clean_old_files.min_age_days=30
+   # At most this many bytes per remediation (default 1073741824, 1 GiB)
+   clean_old_files.max_bytes=1073741824
+   CONF
+   ```
+
+2. **You give the service write access to those directories** (the unit runs with `ProtectSystem=strict`), and the `aloka-collector` user can delete files there:
+
+   ```sh
+   sudo systemctl edit aloka-collector   # add: [Service] ReadWritePaths=/var/log/myapp/archive
+   sudo systemctl restart aloka-collector
+   ```
+
+3. **A member of your Observaloka workspace approves** `clean_old_files` for this host and that disk.
+4. **The approval reaches the host through its enrollment.** With `enabled=true` the collector asks `POST /v1/client/remediations/next` at most once a minute, with its client credential, on the enrolled API origin only.
+
+The only action is `clean_old_files`: delete regular files older than `min_age_days` inside the listed directories that are on the approved disk (up to four levels down), oldest first, up to `max_bytes`. It never follows a symbolic link, never deletes a directory and never runs the same approval twice. Growing a disk is not done by the collector. Every approval gets an outcome record (`POST /v1/client/remediations/<id>/outcome`): `succeeded`, `failed` or `refused`, the reason (for example `cleaned`, `nothing_to_clean`, `mount_not_reported`, `no_guardrail_path_on_mount`, `guardrails_missing`), the files removed, the bytes freed and the disk's used percent before and after. Remove the file or set `enabled=false` to stop at once.
+
 ## Upgrade from aloka-client
 
-Install the verified 0.5.0 package with the same native command shown above. The package declares that it replaces `aloka-client`, so apt and yum remove `aloka-client` in the same step (apt lists it under packages to be removed). During the upgrade the package:
+Install the verified 0.6.0 package with the same native command shown above. The package declares that it replaces `aloka-client`, so apt and yum remove `aloka-client` in the same step (apt lists it under packages to be removed). During the upgrade the package:
 
 - stops and disables `aloka-client.service`;
 - creates the `aloka-collector` system account;
